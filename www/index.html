@@ -1,0 +1,157 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1220"><meta name="referrer" content="strict-origin-when-cross-origin"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><title>Fahrtenbuch</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--c:#121b2d;--m:#8fa0bb;--a:#fc4c02;--b:#22304a;--st:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));--sb:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px))}
+*{box-sizing:border-box;margin:0}
+body{background:#0b1220;color:#e8eefb;font:15px system-ui,sans-serif;padding:var(--st) 0 calc(66px + var(--sb))}
+section{display:none;padding:12px;max-width:640px;margin:auto}section.on{display:block}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--c);border-top:1px solid var(--b);padding-bottom:var(--sb);z-index:1000}
+nav b{flex:1;text-align:center;padding:10px 0;font-weight:400;font-size:12px;line-height:1.5;color:var(--m)}nav b.on{color:var(--a)}
+.card{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:12px;margin-bottom:10px}
+.m{color:var(--m);font-size:13px}h2{font-size:20px;margin:2px 0 6px}
+button,select,input{font:inherit;color:inherit;background:#1a2640;border:1px solid var(--b);border-radius:8px;padding:10px}
+button.p{background:var(--a);border:0;width:100%;padding:18px;font-size:19px;font-weight:700;border-radius:12px}
+.g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}.g b{display:block;font-size:19px}.g span{font-size:12px;color:var(--m)}
+#sp{font-size:84px;font-weight:800;text-align:center;line-height:1}
+#hmap{height:calc(100vh - 190px);border-radius:10px}#dmap{height:300px;border-radius:10px;margin:8px 0}
+#det{display:none;position:fixed;inset:0;background:#0b1220;z-index:2000;overflow:auto;padding:calc(12px + var(--st)) 12px 12px}
+#dim{display:none;position:fixed;inset:0;background:#000;z-index:5000;color:#3a3a3a;text-align:center;padding-top:40vh;font-size:38px}
+#toast{position:fixed;top:calc(12px + var(--st));left:12px;right:12px;background:#1f7a3d;padding:10px;border-radius:8px;opacity:0;transition:.3s;z-index:6000;pointer-events:none}
+svg.t{width:100%;height:90px;margin:6px 0}
+.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+</style></head><body>
+<section id="rec" class="on">
+<div class="card"><label><input type="checkbox" id="auto" onchange="setAuto(this.checked)"> <b>Automatik</b><br><span class="m">Erkennt Autofahrten ab ca. 25 km/h. Die App muss dafür offen sein.</span></label></div>
+<div class="card"><span class="m">Fahrzeug für neue Fahrten</span><br><select id="vs" onchange="S.cur=this.value;sv()" style="margin-top:6px"></select></div>
+<div class="card" id="live" hidden><div id="sp">0</div><p class="m" style="text-align:center;margin-bottom:10px">km/h</p><div class="g"><div><b id="ld">0</b><span>km</span></div><div><b id="lt">0:00:00</b><span>Zeit</span></div><div><b id="lm">0</b><span>Max km/h</span></div></div></div>
+<button class="p" id="bt" onclick="toggle()">Fahrt starten</button>
+<p class="m" id="stx" style="margin-top:10px"></p>
+</section>
+<section id="trips"></section>
+<section id="heat"><select id="hf" onchange="heat()" style="margin-bottom:8px"></select><div id="hmap"></div></section>
+<section id="stats"></section>
+<section id="more">
+<div class="card"><b>Fahrzeuge</b><div id="vl"></div><div style="display:flex;gap:8px;margin-top:8px"><input id="vn" placeholder="z.B. Golf oder Fiat 500" style="flex:1;min-width:0"><button onclick="addV()">Hinzufügen</button></div></div>
+<div class="card"><label><input type="checkbox" id="dmc" onchange="S.dim=this.checked;sv()"> Schwarzer Sparbildschirm während der Aufzeichnung</label></div>
+<div class="card"><b>Daten</b><p class="m" style="margin:6px 0">GPX-Dateien anderer Apps importieren (z.B. GPSLogger). Pausen über 5 Minuten trennen Fahrten.</p><input type="file" accept=".gpx" multiple onchange="impGpx(this.files)"><p class="m" style="margin:12px 0 6px">Backup aller Fahrten</p><button onclick="exp()">Exportieren</button> <input type="file" accept=".json" onchange="imp(this.files[0])" style="margin-top:8px"></div>
+<p class="m" style="text-align:center;margin:14px 0">Version 4, Karte: OpenStreetMap</p></section>
+<div id="det"><button onclick="$('#det').style.display='none'">← Zurück</button><div id="dh" style="margin-top:10px"></div><div id="dmap"></div><div class="card"><div class="g" id="ds"></div></div><div class="card"><span class="m">Fahrzeug</span><br><select id="dv" onchange="setV(this.value)" style="margin-top:6px"></select></div><button onclick="delT()" style="color:#ff7b72">Fahrt löschen</button></div>
+<div id="dim" onclick="undim()"><div id="dt"></div></div><div id="toast"></div>
+<nav><b class="on" data-v="rec" onclick="go('rec')">⏺<br>Aufnahme</b><b data-v="trips" onclick="go('trips')">🚗<br>Fahrten</b><b data-v="heat" onclick="go('heat')">🔥<br>Heatmap</b><b data-v="stats" onclick="go('stats')">📊<br>Statistik</b><b data-v="more" onclick="go('more')">⚙️<br>Mehr</b></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script><script src="native.js"></script>
+<script>
+const $=s=>document.querySelector(s),T=new Map;let S=JSON.parse(localStorage.s||'{"veh":[]}');const sv=()=>localStorage.s=JSON.stringify(S);
+/* Speicher: IndexedDB */
+const db=new Promise((o,e)=>{const r=indexedDB.open('fb',1);r.onupgradeneeded=()=>r.result.createObjectStore('t',{keyPath:'id'});r.onsuccess=()=>o(r.result);r.onerror=e});
+const tx=async(m,f)=>{const d=await db;return new Promise((o,e)=>{const t=d.transaction('t',m),r=f(t.objectStore('t'));t.oncomplete=()=>o(r.result);t.onerror=e})};
+const put=o=>tx('readwrite',s=>s.put(o)),del=i=>tx('readwrite',s=>s.delete(i)),all=()=>tx('readonly',s=>s.getAll());
+/* Helfer */
+const hav=(a,b)=>{const r=Math.PI/180,x=(b[0]-a[0])*r,y=(b[1]-a[1])*r,q=Math.sin(x/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(y/2)**2;return 12742e3*Math.asin(Math.sqrt(q))};
+const kmh=v=>Math.round(v*3.6),km=m=>(m/1e3).toFixed(m<1e4?2:1),p2=n=>String(n).padStart(2,'0'),dur=s=>{s=Math.round(s);return Math.floor(s/3600)+':'+p2(Math.floor(s%3600/60))+':'+p2(s%60)},
+vname=i=>(S.veh.find(v=>v.id==i)||{}).name||'Ohne Fahrzeug',
+title=t=>{const h=new Date(t).getHours();return h<5||h>=22?'Nachtfahrt':h<11?'Morgenfahrt':h<14?'Mittagsfahrt':h<18?'Nachmittagsfahrt':'Abendfahrt'},
+fd=t=>new Date(t).toLocaleString('de-DE',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}),
+toast=m=>{const e=$('#toast');e.textContent=m;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,3500)};
+/* Aufzeichnung: off | armed (Automatik wartet) | rec */
+let st='off',R,W,wl,win=[],pre=[],dT;
+/* Android-App: nativer Standortdienst, laeuft auch bei gesperrtem Bildschirm */
+const N=window.NATIVE,NAT=!!(N&&N.Capacitor.isNativePlatform()),BG=NAT&&N.BG;let nOn=0,lastT=0;
+async function nStart(){if(nOn)return;nOn=1;try{await BG.start({backgroundTitle:'Fahrtenbuch',backgroundMessage:'Aufzeichnung und Automatik aktiv',requestPermissions:true,stale:false,distanceFilter:5,locationLog:true,locationLogMaxEntries:20000},(l,e)=>{if(e){if(e.code=='NOT_AUTHORIZED'){toast('Standort-Berechtigung fehlt. Bitte in den App-Einstellungen erlauben.');BG.openSettings();nOn=0;R=null;st='off';ui()}return}fix(l)});await catchUp()}catch(e){nOn=0;toast('Standortdienst konnte nicht starten')}}
+async function nStop(){if(!nOn)return;nOn=0;try{await BG.stop()}catch(e){}}
+function fix(l){if(l.time&&l.time<=lastT)return;lastT=l.time||Date.now();onFix({coords:{latitude:l.latitude,longitude:l.longitude,speed:l.speed,accuracy:l.accuracy},timestamp:lastT})}
+async function catchUp(){if(!NAT||!nOn)return;try{const{entries}=await BG.getLocationLog();entries.forEach(l=>fix(l));if(entries.length)await BG.clearLocationLog({upToId:entries[entries.length-1].id})}catch(e){}}
+const watchGPS=h=>{if(NAT)return nStart();W!=null&&navigator.geolocation.clearWatch(W);W=navigator.geolocation.watchPosition(onFix,onErr,{enableHighAccuracy:h,maximumAge:h?0:2e4,timeout:6e4})},
+stopW=()=>{if(NAT)return nStop();W!=null&&navigator.geolocation.clearWatch(W);W=null},
+wake=async()=>{if(NAT)return;try{if(!wl||wl.released)wl=await navigator.wakeLock.request('screen')}catch(e){}},unwake=()=>{wl&&wl.release();wl=null};
+function onErr(e){if(e.code==1){toast('Standort-Zugriff verweigert. Bitte in den Browser-Einstellungen erlauben.');R=null;st='off';stopW();unwake();ui()}}
+function onFix(p){const c=p.coords,f=[c.latitude,c.longitude,p.timestamp,c.speed,c.accuracy];
+ if(st=='armed'){/* Sparmodus: grobe Ortung, nur Bewegung prüfen */
+  if(c.accuracy>150)return;win.push(f);while(f[2]-win[0][2]>9e4)win.shift();pre=win.slice(-3);
+  const a=win[0],dt=(f[2]-a[2])/1e3,d=hav(a,f);if(f[3]>7||dt>10&&d>200&&d/dt>6)begin(1,f[2])}
+ else if(st=='rec'&&c.accuracy<40)rec(f)}
+function begin(tr,t){t=t||Date.now();R={t0:t,d:0,mv:0,vm:0,p:[],tr,vn:0,last:t};if(tr)pre.forEach(f=>rec(f));if(R.p[0])R.t0=R.p[0][2];st='rec';watchGPS(true);wake();ui();dimLater()}
+function rec(f){const l=R.p[R.p.length-1],sp=f[3]!=null?f[3]:l?hav(l,f)/Math.max(1,(f[2]-l[2])/1e3):0;
+ if(sp>70)return;R.vn=sp;if(sp>R.vm&&f[4]<30)R.vm=sp;if(sp>1.5)R.last=f[2];
+ if(R.tr&&f[2]-R.t0>9e4){if(R.vm>7)R.tr=0;else return abort()}/* Probefahrt: kein Auto? verwerfen */
+ if(S.auto&&!R.tr&&f[2]-R.last>24e4)return endTrip();/* 4 Min Stillstand = Ende */
+ if(l){const d=hav(l,f),dt=(f[2]-l[2])/1e3;if(dt<30&&(sp<1||d<Math.max(8,Math.min(40,sp*2))))return live();/* Punkte sparen */
+  if(sp>=1){R.d+=d;R.mv+=dt}}
+ R.p.push([+f[0].toFixed(5),+f[1].toFixed(5),f[2],+sp.toFixed(1)]);
+ if(R.p.length%15==0&&!R.tr)put({...R,id:'draft'});live()}
+function live(){if(!R||document.hidden)return;$('#sp').textContent=kmh(R.vn);$('#ld').textContent=km(R.d);$('#lt').textContent=dur((Date.now()-R.t0)/1e3);$('#lm').textContent=kmh(R.vm);$('#dt').textContent=kmh(R.vn)+' km/h, '+km(R.d)+' km'}
+function abort(){R=null;del('draft');st='armed';win=[];watchGPS(false);ui()}
+async function endTrip(){const r=R;if(!r)return;R=null;
+ while(r.p.length>2&&r.p[r.p.length-1][2]>r.last+2e4)r.p.pop();
+ if(r.d>200&&r.p.length>4){r.t1=r.p[r.p.length-1][2];r.id=r.t0;r.veh=S.cur||null;delete r.tr;T.set(r.id,r);await put(r);toast('Fahrt gespeichert: '+km(r.d)+' km');geoAll()}
+ await del('draft');if(S.auto){st='armed';win=[];watchGPS(false)}else{st='off';stopW();unwake()}ui();render()}
+const toggle=()=>st=='rec'?endTrip():begin(0);
+function setAuto(a){S.auto=a;sv();if(a&&st=='off'){st='armed';win=[];watchGPS(false);wake();dimLater()}if(!a&&st=='armed'){st='off';stopW();unwake()}ui()}
+function ui(){$('#auto').checked=!!S.auto;$('#live').hidden=st!='rec';$('#bt').textContent=st=='rec'?'Fahrt beenden':'Fahrt starten';
+ $('#stx').textContent={off:NAT?'Bereit.':'Bereit. Handy ans Ladekabel in die Halterung: Der Bildschirm muss während der Fahrt an bleiben.',armed:NAT?'Automatik aktiv. Läuft im Hintergrund, auch bei gesperrtem Bildschirm.':'Automatik wartet auf eine Fahrt. Bildschirm bleibt an, Standort im Sparmodus.',rec:R&&R.tr?'Prüfe, ob du im Auto sitzt …':'Aufzeichnung läuft.'}[st]}
+const dimLater=()=>{clearTimeout(dT);if(!NAT&&S.dim!==false)dT=setTimeout(()=>{if(st!='off')$('#dim').style.display='block'},1e4)},undim=()=>{$('#dim').style.display='none';dimLater()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){R&&put({...R,id:'draft'})}else{catchUp();if(st!='off'){wake();watchGPS(st=='rec');live()}}});
+/* Länder per Reverse-Geocoding (Nominatim), nur online */
+let gb=0;async function geoAll(){if(gb)return;gb=1;try{for(const t of T.values())if(!t.cc){const n=Math.min(6,2+Math.floor(t.d/5e4)),c=new Set;
+ for(let i=0;i<n;i++){const p=t.p[Math.round(i*(t.p.length-1)/(n-1))],j=await(await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&accept-language=de&lat=${p[0]}&lon=${p[1]}`)).json();if(j.address&&j.address.country)c.add(j.address.country);await new Promise(k=>setTimeout(k,1100))}
+ t.cc=[...c];await put(t);render()}}catch(e){}gb=0}
+/* Anzeige */
+function thumb(p){const q=p.filter((_,i)=>i%Math.ceil(p.length/200)==0),la=q.map(x=>x[0]),lo=q.map(x=>x[1]),a=Math.min(...la),b=Math.max(...la),c=Math.min(...lo),d=Math.max(...lo),k=Math.cos((a+b)*Math.PI/360),w=(d-c)*k||1e-4,h=b-a||1e-4,s=Math.min(280/w,70/h);
+ return`<svg class="t" viewBox="0 0 ${w*s+20} ${h*s+20}"><polyline fill="none" stroke="#fc4c02" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${q.map(x=>((x[1]-c)*k*s+10).toFixed(1)+','+((b-x[0])*s+10).toFixed(1)).join(' ')}"/></svg>`}
+const cell=(v,l)=>`<div><b>${v}</b><span>${l}</span></div>`,avg=t=>t.mv?kmh(t.d/t.mv):0;
+function render(){const a=[...T.values()].sort((x,y)=>y.t0-x.t0),hv=$('#hf').value;
+ $('#trips').innerHTML=a.map(t=>`<div class="card" onclick="show(${t.id})"><span class="m">${fd(t.t0)}, ${vname(t.veh)}${t.cc&&t.cc.length?', '+t.cc.join(', '):''}</span><h2>${title(t.t0)}</h2>${thumb(t.p)}<div class="g">${cell(km(t.d)+' km','Distanz')+cell(dur(t.t1-t.t0),'Zeit')+cell(avg(t)+' km/h','Ø Tempo')}</div></div>`).join('')||'<p class="m">Noch keine Fahrten. Starte eine Fahrt oder importiere GPX-Dateien.</p>';
+ const vo=S.veh.map(v=>`<option value="${v.id}">${v.name}</option>`).join('');
+ $('#vs').innerHTML='<option value="">Ohne Fahrzeug</option>'+vo;$('#vs').value=S.cur||'';
+ $('#hf').innerHTML='<option value="">Alle Fahrzeuge</option>'+vo;$('#hf').value=hv;
+ $('#vl').innerHTML=S.veh.map(v=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0">${v.name}<button onclick="delV('${v.id}')">Entfernen</button></div>`).join('')||'<p class="m">Noch keine Fahrzeuge.</p>';
+ $('#dmc').checked=S.dim!==false}
+let dm,dl,cur;const tiles=m=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende'}).addTo(m);
+function show(id){const t=cur=T.get(id);$('#det').style.display='block';
+ $('#dh').innerHTML=`<span class="m">${fd(t.t0)}</span><h2>${title(t.t0)}</h2>`;
+ $('#ds').innerHTML=cell(km(t.d),'km')+cell(dur(t.t1-t.t0),'Gesamtzeit')+cell(dur(t.mv),'Fahrzeit')+cell(avg(t),'Ø km/h')+cell(kmh(t.vm),'Max km/h')+cell((t.cc||[]).join(', ')||'–','Länder');
+ $('#dv').innerHTML=$('#vs').innerHTML;$('#dv').value=t.veh||'';
+ if(!window.L)return toast('Karte braucht beim ersten Start Internet');
+ if(!dm){dm=L.map('dmap',{zoomControl:false});tiles(dm)}
+ dm.invalidateSize();dl&&dl.remove();const ll=t.p.map(x=>[x[0],x[1]]);
+ dl=L.layerGroup([L.polyline(ll,{color:'#fc4c02',weight:4}),L.circleMarker(ll[0],{radius:6,color:'#3fb950'}),L.circleMarker(ll[ll.length-1],{radius:6,color:'#f85149'})]).addTo(dm);dm.fitBounds(L.latLngBounds(ll),{padding:[20,20]})}
+const setV=v=>{cur.veh=v||null;put(cur);render()},delT=()=>{if(confirm('Fahrt löschen?')){T.delete(cur.id);del(cur.id);$('#det').style.display='none';render()}};
+function addV(){const n=$('#vn').value.replace(/[<>&"]/g,'').trim();if(!n)return;const id=Date.now().toString(36);S.veh.push({id,name:n});S.cur=S.cur||id;sv();$('#vn').value='';render()}
+function delV(id){if(confirm('Fahrzeug entfernen? Die Fahrten bleiben erhalten.')){S.veh=S.veh.filter(v=>v.id!=id);if(S.cur==id)S.cur='';sv();render()}}
+function stats(){const a=[...T.values()],f=k=>a.reduce((s,t)=>s+(t[k]||0),0),D=f('d'),M=f('mv'),vv={},cc={};
+ a.forEach(t=>{const v=vv[t.veh||'']=vv[t.veh||'']||[0,0];v[0]++;v[1]+=t.d;(t.cc||[]).forEach(c=>cc[c]=(cc[c]||0)+1)});
+ const row=(k,v)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0"><span>${k}</span><span class="m">${v}</span></div>`,
+ mx=a.reduce((m,t)=>t.vm>(m.vm||0)?t:m,{}),lg=a.reduce((m,t)=>t.d>(m.d||0)?t:m,{});
+ $('#stats').innerHTML=`<div class="card"><div class="g">${cell(a.length,'Fahrten')+cell(Math.round(D/1e3),'km gesamt')+cell(dur(M),'Fahrzeit')+cell(M?kmh(D/M):0,'Ø km/h')+cell(mx.vm?kmh(mx.vm):0,'Max km/h')+cell(a.length?km(D/a.length):0,'Ø km/Fahrt')}</div></div>
+ <div class="card"><b>Fahrzeuge</b>${Object.entries(vv).map(([k,v])=>row(vname(k),v[0]+' Fahrten, '+Math.round(v[1]/1e3)+' km')).join('')||'<p class="m">Noch keine Daten.</p>'}</div>
+ <div class="card"><b>Länder</b>${Object.entries(cc).sort((x,y)=>y[1]-x[1]).map(([k,v])=>row(k,v+' Fahrten')).join('')||'<p class="m">Werden nach der Fahrt ermittelt, sobald du online bist.</p>'}</div>
+ <div class="card"><b>Rekorde</b>${row('Längste Fahrt',lg.d?km(lg.d)+' km am '+fd(lg.t0):'–')+row('Höchstes Tempo',mx.vm?kmh(mx.vm)+' km/h am '+fd(mx.t0):'–')}</div>`}
+/* Heatmap: alle Fahrten als Linien, Überlagerung = heller */
+const PAL=(()=>{const g=document.createElement('canvas');g.width=256;g.height=1;const x=g.getContext('2d'),r=x.createLinearGradient(0,0,256,0);[[0,'rgba(90,40,200,0)'],[.2,'rgba(90,40,200,.6)'],[.5,'rgba(230,40,110,.85)'],[.8,'rgba(255,150,0,.95)'],[1,'#fff7b0']].forEach(s=>r.addColorStop(s[0],s[1]));x.fillStyle=r;x.fillRect(0,0,256,1);return x.getImageData(0,0,256,1).data})();
+const Heat=window.L&&L.Layer.extend({
+ onAdd(m){this._m=m;this._c=L.DomUtil.create('canvas','leaflet-zoom-hide');this._c.style.pointerEvents='none';m.getPanes().overlayPane.appendChild(this._c);m.on('moveend',this.draw,this);this.draw()},
+ onRemove(m){this._c.remove();m.off('moveend',this.draw,this)},
+ draw(){const m=this._m,c=this._c,z=m.getSize();L.DomUtil.setPosition(c,m.containerPointToLayerPoint([0,0]));c.width=z.x;c.height=z.y;
+  const x=c.getContext('2d',{willReadFrequently:true});x.lineWidth=Math.max(2,m.getZoom()/2.5);x.lineJoin=x.lineCap='round';x.strokeStyle='rgba(0,0,0,.25)';
+  for(const p of this.trips||[]){x.beginPath();p.forEach((q,i)=>{const o=m.latLngToContainerPoint([q[0],q[1]]);i?x.lineTo(o.x,o.y):x.moveTo(o.x,o.y)});x.stroke()}
+  const im=x.getImageData(0,0,z.x,z.y),d=im.data;for(let i=3;i<d.length;i+=4)if(d[i]){const j=d[i]*4;d[i-3]=PAL[j];d[i-2]=PAL[j+1];d[i-1]=PAL[j+2];d[i]=PAL[j+3]}x.putImageData(im,0,0)}});
+let hm,hl;function heat(){if(!window.L)return toast('Karte braucht beim ersten Start Internet');
+ if(!hm){hm=L.map('hmap',{zoomControl:false}).setView([48,10],5);tiles(hm);hl=new Heat().addTo(hm)}
+ hm.invalidateSize();const v=$('#hf').value,a=[...T.values()].filter(t=>!v||t.veh==v);hl.trips=a.map(t=>t.p);
+ if(a.length&&!hm.fit){hm.fit=1;hm.fitBounds(L.latLngBounds(a.flatMap(t=>t.p.map(x=>[x[0],x[1]]))),{padding:[20,20]})}hl.draw()}
+function go(v){document.querySelectorAll('section,nav b').forEach(e=>e.classList.toggle('on',e.id==v||e.dataset.v==v));if(v=='heat')heat();if(v=='stats')stats()}
+/* Import / Export */
+async function exp(){const j=JSON.stringify({S,T:[...T.values()]});
+ if(NAT){try{const f=await N.Filesystem.writeFile({path:'fahrtenbuch-backup.json',data:j,directory:'CACHE',encoding:'utf8'});await N.Share.share({title:'Fahrtenbuch Backup',url:f.uri})}catch(e){toast('Export fehlgeschlagen')}return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([j]));a.download='fahrtenbuch-backup.json';a.click()}
+async function imp(f){if(!f)return;const j=JSON.parse(await f.text());S.veh=[...S.veh,...j.S.veh.filter(v=>!S.veh.some(w=>w.id==v.id))];sv();for(const t of j.T){T.set(t.id,t);await put(t)}render();toast('Backup geladen')}
+const mk=s=>{const r={id:s[0][2],t0:s[0][2],d:0,mv:0,vm:0,p:[],veh:S.cur||null};let l;for(const q of s){let v=0;if(l){const d=hav(l,q),dt=(q[2]-l[2])/1e3;v=d/dt;if(d<8||!(dt>0)||v>70)continue;r.d+=d;if(v>1)r.mv+=dt;r.vm=Math.max(r.vm,v)}r.p.push([+q[0].toFixed(5),+q[1].toFixed(5),q[2],+v.toFixed(1)]);l=q}r.t1=l[2];return r};
+async function impGpx(fs){let n=0;for(const f of fs){const x=new DOMParser().parseFromString(await f.text(),'text/xml');let s=[];
+ const fl=async()=>{if(s.length>5){const r=mk(s);if(r.d>500&&r.mv>60){T.set(r.id,r);await put(r);n++}}s=[]};
+ for(const e of x.getElementsByTagName('trkpt')){const t=Date.parse((e.getElementsByTagName('time')[0]||{}).textContent);if(!t)continue;if(s.length&&t-s[s.length-1][2]>3e5)await fl();s.push([+e.getAttribute('lat'),+e.getAttribute('lon'),t])}await fl()}
+ toast(n+' Fahrten importiert');render();geoAll()}
+/* Start: unterbrochene Fahrt retten, Automatik wieder scharf schalten */
+(async()=>{let d;for(const t of await all())t.id=='draft'?d=t:T.set(t.id,t);
+ if(d){if(d.d>200&&d.p.length>4){d.id=d.t0;d.t1=d.p[d.p.length-1][2];delete d.tr;T.set(d.id,d);await put(d);toast('Unterbrochene Fahrt wurde gespeichert')}await del('draft')}
+ render();ui();geoAll();if(S.auto)setAuto(true);else if(NAT)BG.stop().catch(()=>{});if(NAT)setInterval(()=>{if(R){const n=Date.now();if(R.tr){if(n-R.t0>12e4)abort()}else if(S.auto&&n-R.last>24e4)endTrip()}},2e4)})();
+if('serviceWorker'in navigator&&!NAT)navigator.serviceWorker.register('sw.js');
+</script></body></html>
