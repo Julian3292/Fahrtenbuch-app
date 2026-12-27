@@ -1,0 +1,47 @@
+name: APK bauen
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Web-Teil bauen
+        run: |
+          npm install
+          npm run build
+      - name: Android-Projekt erzeugen
+        run: |
+          npx cap add android
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/></manifest>#' android/app/src/main/AndroidManifest.xml
+          sed -i -E 's/versionCode( =)? [0-9]+/versionCode\1 ${{ github.run_number }}/' android/app/build.gradle
+          npx cap sync android
+      - name: APK bauen
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fahrtenbuch-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Download-Link anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Fahrtenbuch.apk
+          gh release delete neueste --yes --cleanup-tag || true
+          gh release create neueste Fahrtenbuch.apk --target ${{ github.sha }} --title "Fahrtenbuch Build ${{ github.run_number }}" --notes "Neueste Version"
